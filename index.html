@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>Meteor Tapper — Joguinho Mobile</title>
+  <style>
+    :root{
+      --bg:#0b1220;
+      --panel:#121a2b;
+      --accent:#5eead4;
+      --danger:#ff6b6b;
+      --gold:#ffd166;
+      --text:#e6edf7;
+    }
+    html,body{height:100%;}
+    body{
+      margin:0; background: radial-gradient(100% 120% at 50% 0%, #0f1a35 0%, #0b1220 70%); color:var(--text);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Arial, "Apple Color Emoji", "Segoe UI Emoji";
+      -webkit-tap-highlight-color: transparent;
+      overflow:hidden;
+      touch-action: manipulation;
+    }
+    #gameWrap{
+      position:relative; width:100vw; height:100vh; display:flex; align-items:center; justify-content:center;
+    }
+    canvas{ position:absolute; inset:0; width:100%; height:100%; }
+
+    .hud{ position:absolute; top:0; left:0; right:0; padding:10px 12px; display:flex; gap:8px; align-items:center; justify-content:space-between; pointer-events:none; }
+    .pill{ background:rgba(18,26,43,.7); backdrop-filter: blur(6px); border:1px solid rgba(255,255,255,.08); padding:6px 10px; border-radius:999px; font-weight:700; box-shadow:0 6px 18px rgba(0,0,0,.25); }
+    .row{ display:flex; gap:8px; align-items:center; }
+    .lvl{ color:var(--gold); }
+    .mult{ color:var(--accent); }
+    .lives{ letter-spacing:2px; }
+    .btns{ pointer-events:auto; display:flex; gap:8px; }
+    button{ appearance:none; border:0; background:var(--panel); color:var(--text); padding:10px 14px; border-radius:14px; font-weight:800; box-shadow:0 8px 20px rgba(0,0,0,.3), inset 0 0 0 1px rgba(255,255,255,.06); }
+    button:active{ transform:translateY(1px); }
+
+    .center{ position:absolute; inset:0; display:grid; place-items:center; padding:18px; }
+    .card{ width:min(520px,92vw); background:rgba(18,26,43,.85); border:1px solid rgba(255,255,255,.08); border-radius:18px; padding:18px; box-shadow:0 20px 60px rgba(0,0,0,.45); text-align:center; }
+    .title{ font-size:clamp(22px,4.5vw,34px); margin:6px 0 2px; }
+    .subtitle{ opacity:.8; margin:0 0 14px; font-size:clamp(12px,2.8vw,14px); }
+    .big{ font-size:clamp(28px,8vw,64px); font-weight:900; margin:8px 0; }
+    .grid{ display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    .ghost{ background:transparent; border:1px dashed rgba(255,255,255,.25); }
+    .hint{ opacity:.75; font-size:13px; margin-top:8px; }
+
+    .float{ position:absolute; color:white; font-weight:800; text-shadow:0 2px 8px rgba(0,0,0,.5); pointer-events:none; animation: rise .8s ease-out forwards; }
+    @keyframes rise{ from{ transform:translateY(0); opacity:1;} to{ transform:translateY(-24px); opacity:0;}}
+
+    .toast{ position:absolute; bottom:16px; left:50%; transform:translateX(-50%); background:rgba(0,0,0,.35); border:1px solid rgba(255,255,255,.12); padding:8px 12px; border-radius:999px; font-weight:700; box-shadow:0 10px 30px rgba(0,0,0,.3); }
+
+    .hud, .toast{ padding-left: calc(12px + env(safe-area-inset-left)); padding-right: calc(12px + env(safe-area-inset-right)); }
+    .hud{ padding-top: calc(10px + env(safe-area-inset-top)); }
+    .bottomPad{ height: env(safe-area-inset-bottom); position:absolute; left:0; right:0; bottom:0; }
+  </style>
+</head>
+<body>
+  <div id="gameWrap">
+    <canvas id="game"></canvas>
+
+    <div class="hud">
+      <div class="row">
+        <div id="score" class="pill">Score: <span>0</span></div>
+        <div id="mult" class="pill mult">x1</div>
+        <div id="level" class="pill lvl">LVL 1</div>
+        <div id="lives" class="pill lives">❤❤❤</div>
+      </div>
+      <div class="btns">
+        <button id="btnPause" aria-label="Pausar">⏸️</button>
+        <button id="btnSound" aria-label="Som">🔊</button>
+      </div>
+    </div>
+
+    <div id="start" class="center">
+      <div class="card">
+        <div class="title">🚀 Meteor Tapper</div>
+        <p class="subtitle">Toque nos meteoros para estourá-los, evite as bombas! Faça combos rápidos para ganhar multiplicador, suba de nível e quebre seu próprio recorde.</p>
+        <div class="grid">
+          <button id="btnPlay">Jogar</button>
+          <button id="btnHow" class="ghost">Como Jogar</button>
+        </div>
+        <p class="hint">Dica: acertos rápidos aumentam o multiplicador. Power-ups podem aparecer 😉</p>
+      </div>
+    </div>
+
+    <div id="over" class="center" style="display:none;">
+      <div class="card">
+        <div class="title">Fim de Jogo</div>
+        <div id="finalScore" class="big">0</div>
+        <div>Melhor: <span id="best">0</span></div>
+        <div class="grid" style="margin-top:12px;">
+          <button id="btnRetry">Jogar de novo</button>
+          <button id="btnShare" class="ghost">Compartilhar</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast" style="display:none;"></div>
+    <div class="bottomPad"></div>
+  </div>
+
+  <script>
+  (()=>{
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+
+    const elScore = document.querySelector('#score span');
+    const elMult  = document.querySelector('#mult');
+    const elLevel = document.querySelector('#level');
+    const elLives = document.querySelector('#lives');
+    const screenStart = document.getElementById('start');
+    const screenOver  = document.getElementById('over');
+    const finalScore  = document.getElementById('finalScore');
+    const bestEl  = document.getElementById('best');
+    const btnPlay = document.getElementById('btnPlay');
+    const btnHow  = document.getElementById('btnHow');
+    const btnRetry= document.getElementById('btnRetry');
+    const btnPause= document.getElementById('btnPause');
+    const btnSound= document.getElementById('btnSound');
+    const btnShare= document.getElementById('btnShare');
+    const toast   = document.getElementById('toast');
+
+    let audioOn = true;
+    const beeper = (()=>{
+      try{
+        const ctxA = new (window.AudioContext||window.webkitAudioContext)();
+        const play = (freq=440, dur=0.08, type='sine', vol=0.08)=>{
+          if(!audioOn) return;
+          const o = ctxA.createOscillator();
+          const g = ctxA.createGain();
+          o.type=type; o.frequency.value=freq;
+          g.gain.value=vol; o.connect(g); g.connect(ctxA.destination);
+          const t = ctxA.currentTime; o.start(t); o.stop(t+dur);
+        };
+        return { play };
+      }catch(e){ return { play:()=>{} }; }
+    })();
+
+    function fit(){
+      const dpr = Math.min(window.devicePixelRatio||1, 2);
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      ctx.setTransform(dpr,0,0,dpr,0,0);
+    }
+    window.addEventListener('resize', fit, {passive:true});
+    fit();
+
+    const state = {
+      running:false, paused:false, over:false,
+      score:0, best: +localStorage.getItem('mt_best')||0,
+      mult:1, comboTime:650, lastHit:0, streak:0,
+      level:1, lives:3,
+      spawnTimer:0, spawnEvery:950,
+      powerTimer:0,
+      entities:[],
+      t:0
+    };
+
+    function spawnMeteor(){
+      const w = canvas.clientWidth, h = canvas.clientHeight;
+      const r = rand(18, 32) + state.level*0.8;
+      const x = rand(r, w-r);
+      const speed = rand(1.2, 2.2) + state.level*0.25;
+      const rot = rand(-0.04, 0.04);
+      const kindRand = Math.random();
+      let type = 'normal';
+      if(state.level>=3 && kindRand<0.12) type='fast';
+      if(state.level>=5 && kindRand<0.18) type='gold';
+      if(state.level>=2 && kindRand<0.26) type='bomb';
+
+      state.entities.push({
+        type,
+        x, y: -r, r,
+        vy: speed * (type==='fast'?1.6:1),
+        rot, a:0, dead:false
+      });
+    }
+
+    function spawnPower(){
+      if(state.level<2) return;
+      const w = canvas.clientWidth, h = canvas.clientHeight;
+      const r = 18;
+      const x = rand(r, w-r);
+      state.entities.push({ type:'power', x, y:-r, r, vy:1.2, rot:0.02, dead:false, kind: Math.random()<0.5?'double':'slow' });
+    }
+
+    function update(dt){
+      state.t += dt;
+ 
+      state.spawnTimer += dt;
+      if(state.spawnTimer > state.spawnEvery){
+        state.spawnTimer = 0;
+
+        for(let i=0;i<1+Math.floor(state.level/3);i++) spawnMeteor();
+      }
+      state.powerTimer += dt;
+      if(state.powerTimer > Math.max(6000 - state.level*300, 2500)){
+        state.powerTimer = 0; spawnPower();
+      }
+
+      state.spawnEvery = Math.max(300, 1000 - state.level*60);
+
+      const h = canvas.clientHeight;
+      for(const e of state.entities){
+        e.y += e.vy * (slowMo.active?0.55:1);
+        e.a += e.rot;
+      }
+
+      for(const e of state.entities){
+        if(!e.dead && e.y - e.r > h){
+          e.dead = true;
+          if(e.type==='normal' || e.type==='fast' || e.type==='gold')
+            loseLife();
+        }
+      }
+      state.entities = state.entities.filter(e=>!e.dead);
+
+      const newLevel = Math.max(1, Math.floor(state.score/200)+1);
+      if(newLevel!==state.level){
+        state.level = newLevel; popText(`LVL ${state.level} ↑`, 'gold');
+      }
+
+      if(performance.now() - state.lastHit > state.comboTime){
+        state.streak = 0; setMult(1);
+      }
+    }
+
+    function draw(){
+      const w = canvas.clientWidth, h = canvas.clientHeight;
+
+      ctx.clearRect(0,0,w,h);
+      ctx.fillStyle = 'rgba(255,255,255,0.05)';
+      for(let i=0;i<40;i++) ctx.fillRect((i*53+state.t*0.02)%w, (i*97)%h, 2, 2);
+
+      for(const e of state.entities){
+        ctx.save();
+        ctx.translate(e.x, e.y); ctx.rotate(e.a);
+        if(e.type==='bomb'){
+          drawCircle(e.r, '#ff6b6b');
+          drawIcon('💣', e.r);
+        } else if(e.type==='gold'){
+          drawCircle(e.r, '#ffd166');
+          drawIcon('⭐', e.r);
+        } else if(e.type==='fast'){
+          drawCircle(e.r, '#7aa2ff');
+          drawIcon('💨', e.r);
+        } else if(e.type==='power'){
+          drawCircle(e.r, '#5eead4');
+          drawIcon(e.kind==='double'?'✖️2':'🐌', e.r);
+        } else {
+          drawCircle(e.r, '#a3bffa');
+          drawIcon('🪨', e.r);
+        }
+        ctx.restore();
+      }
+    }
+
+    function drawCircle(r, color){
+      ctx.fillStyle = color; ctx.globalAlpha = .9; ctx.beginPath(); ctx.arc(0,0,r,0,Math.PI*2); ctx.fill(); ctx.globalAlpha=1;
+
+      ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.lineWidth = 3; ctx.stroke();
+
+      ctx.shadowColor = color; ctx.shadowBlur = 18; ctx.beginPath(); ctx.arc(0,0,r*.65,0,Math.PI*2); ctx.fillStyle='rgba(255,255,255,.12)'; ctx.fill(); ctx.shadowBlur=0;
+    }
+    function drawIcon(txt, r){
+      ctx.font = `bold ${Math.max(14, r)}px system-ui`;
+      ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillStyle='#0b1220'; ctx.fillText(txt,0,0);
+    }
+
+    function handleTap(x,y){
+      if(state.over) return;
+
+      for(let i=state.entities.length-1;i>=0;i--){
+        const e = state.entities[i];
+        const dx=x-e.x, dy=y-e.y;
+        if(Math.hypot(dx,dy) <= e.r){
+   
+          e.dead = true;
+          if(e.type==='bomb'){
+            beeper.play(110, .08, 'square', .06);
+            popText('BOMBA!', 'danger', x,y);
+            loseLife(true);
+            resetCombo();
+            vibrate(80);
+            return;
+          }
+          if(e.type==='power'){
+            if(e.kind==='double'){ boostMult(2, 4000); toastMsg('Multiplicador x2 por 4s!'); }
+            else { slowMo.start(3500); toastMsg('Modo Lento por 3.5s!'); }
+            beeper.play(740,.08,'triangle',.06);
+            return;
+          }
+
+          const base = e.type==='gold'? 30 : e.type==='fast'? 18 : 10;
+          hitCombo();
+          const gained = Math.floor(base * state.mult);
+          state.score += gained;
+          elScore.textContent = state.score;
+          popText(`+${gained}`, 'ok', x, y);
+          beeper.play(420+.5*state.mult*80, .08, 'sine', .06);
+          vibrate(25);
+          return;
+        }
+      }
+
+      if(state.level>=4){
+        beeper.play(220,.05,'sawtooth',.05);
+        state.score = Math.max(0, state.score-1);
+        elScore.textContent = state.score;
+      }
+    }
+
+    function hitCombo(){
+      const now = performance.now();
+      if(now - state.lastHit < state.comboTime){
+        state.streak++;
+        setMult(Math.min(5, 1 + Math.floor(state.streak/2)));
+      } else {
+        state.streak = 1; setMult(1);
+      }
+      state.lastHit = now;
+    }
+    function resetCombo(){ state.streak=0; setMult(1); }
+    function setMult(m){ state.mult=m; elMult.textContent = 'x'+m; elMult.style.transform='scale(1.0)';
+      requestAnimationFrame(()=>{ elMult.style.transition='transform .12s'; elMult.style.transform='scale(1.15)'; setTimeout(()=>{elMult.style.transform='scale(1)';}, 110); });
+    }
+    function boostMult(factor, ms){
+      const original = state.mult;
+      setMult(Math.min(8, state.mult*factor));
+      setTimeout(()=> setMult(original), ms);
+    }
+
+    const slowMo = { active:false, to:null, start(ms){
+      clearTimeout(this.to); this.active=true; document.body.style.filter='saturate(1.2) brightness(1.05)';
+      this.to=setTimeout(()=>{ this.active=false; document.body.style.filter=''; }, ms);
+    }};
+
+    function renderLives(){ elLives.textContent = '❤'.repeat(state.lives) + '♡'.repeat(Math.max(0,3-state.lives)); }
+    function loseLife(fromBomb=false){
+      state.lives--; renderLives();
+      popText(fromBomb?'-1 vida':'Perdeu!', 'danger');
+      beeper.play(160, .12, 'sawtooth', .07);
+      vibrate(60);
+      if(state.lives<=0) return gameOver();
+    }
+
+    let last = 0;
+    function loop(t){
+      if(!state.running){ last=t; return requestAnimationFrame(loop); }
+      const dt = Math.min(32, t-last); last=t;
+      if(!state.paused){ update(dt); draw(); }
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+
+    // UI events
+    canvas.addEventListener('pointerdown', e=>{
+      const rect = canvas.getBoundingClientRect();
+      handleTap(e.clientX-rect.left, e.clientY-rect.top);
+    }, {passive:true});
+
+    btnPlay.addEventListener('click', startGame);
+    btnRetry.addEventListener('click', startGame);
+    btnHow.addEventListener('click', ()=>{
+      toastMsg('Toque meteoros para marcar pontos. Bombas tiram 1 vida. Faça toques rápidos para aumentar o multiplicador! Power-ups de x2 pontos e Modo Lento aparecem às vezes.');
+    });
+
+    btnPause.addEventListener('click', ()=>{
+      if(!state.running) return;
+      state.paused = !state.paused;
+      btnPause.textContent = state.paused? '▶️' : '⏸️';
+      toastMsg(state.paused? 'Pausado' : 'Retomado');
+    });
+
+    btnSound.addEventListener('click', ()=>{
+      audioOn = !audioOn; btnSound.textContent = audioOn? '🔊' : '🔈';
+      toastMsg(audioOn? 'Som ligado' : 'Som desligado');
+    });
+
+    btnShare.addEventListener('click', async()=>{
+      const text = `Joguei Meteor Tapper e fiz ${state.score} pontos! 🪐`;
+      try{
+        if(navigator.share){ await navigator.share({ title:'Meu Score', text, url: location.href }); }
+        else { await navigator.clipboard.writeText(text); toastMsg('Texto copiado!'); }
+      }catch{ /* ignore */ }
+    });
+
+    function startGame(){
+
+      state.running = true; state.over=false; state.paused=false;
+      state.score=0; elScore.textContent='0';
+      state.level=1; elLevel.textContent='LVL 1';
+      state.mult=1; elMult.textContent='x1'; state.streak=0; state.lastHit=0;
+      state.lives=3; renderLives();
+      state.entities.length=0; state.spawnTimer=0; state.powerTimer=0; state.t=0;
+      screenStart.style.display='none'; screenOver.style.display='none';
+      btnPause.textContent='⏸️';
+      toastMsg('Boa sorte!');
+    }
+
+    function gameOver(){
+      state.over=true; state.running=false; screenOver.style.display='grid';
+      finalScore.textContent = state.score;
+      if(state.score>state.best){ state.best=state.score; localStorage.setItem('mt_best', String(state.best)); }
+      bestEl.textContent = state.best;
+      beeper.play(120,.2,'sawtooth',.07);
+    }
+
+    function popText(text, kind='ok', x, y){
+      const el = document.createElement('div'); el.className='float'; el.textContent=text;
+      el.style.left = (x??(canvas.clientWidth/2)) + 'px';
+      el.style.top  = (y??(canvas.clientHeight/2)) + 'px';
+      el.style.color = kind==='danger'?'#ff6b6b': kind==='gold'?'#ffd166':'#5eead4';
+      document.body.appendChild(el); setTimeout(()=>el.remove(), 800);
+    }
+
+    function toastMsg(text){
+      toast.textContent = text; toast.style.display='block';
+      clearTimeout(toast._t); toast._t = setTimeout(()=> toast.style.display='none', 1800);
+    }
+
+    function vibrate(ms){ if(navigator.vibrate) navigator.vibrate(ms); }
+
+    function rand(a,b){ return a + Math.random()*(b-a); }
+
+    const obs = new MutationObserver(()=>{ elLevel.textContent = 'LVL ' + state.level; });
+    obs.observe(elScore, { characterData:true, subtree:true });
+
+    bestEl.textContent = state.best;
+  })();
+  </script>
+</body>
+</html>
